@@ -8,7 +8,7 @@ Prompt2Play turns a natural-language game description into a validated game spec
 
 ## Demo
 
-![Prompt2Play Demo](assets/prompt2play-demo.gif)
+![Prompt2Play Demo](assets/Prompt2PlayDemo.gif)
 
 Describe the game you want:
 
