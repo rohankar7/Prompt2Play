@@ -1,66 +1,52 @@
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 
-function AsteroidDodge({ game, onRestart }) {
-  const containerRef = useRef(null);
+export default function AsteroidDodge({ game, onRestart }) {
+  const mountRef = useRef(null);
 
   const [score, setScore] = useState(0);
+  const [health, setHealth] = useState(game.player.health);
   const [gameOver, setGameOver] = useState(false);
 
-  useEffect(() => {
-    if (!containerRef.current) {
-      return;
-    }
+  const weaponsEnabled = game.features?.includes("weapons");
 
-    // -----------------------------
-    // Scene
-    // -----------------------------
+  useEffect(() => {
+    const mount = mountRef.current;
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x050510);
+    scene.background = new THREE.Color(0x050816);
 
-    // -----------------------------
-    // Camera
-    // -----------------------------
+    const width = game.arena.width;
+    const height = game.arena.height;
 
     const camera = new THREE.OrthographicCamera(
-      -10,
-      10,
-      7.5,
-      -7.5,
+      -width / 2,
+      width / 2,
+      height / 2,
+      -height / 2,
       0.1,
       100
     );
 
-    camera.position.z = 10;
-
-    // -----------------------------
-    // Renderer
-    // -----------------------------
+    camera.position.z = 20;
 
     const renderer = new THREE.WebGLRenderer({
       antialias: true,
     });
 
-    renderer.setPixelRatio(
-      Math.min(window.devicePixelRatio, 2)
-    );
+    renderer.setSize(mount.clientWidth, mount.clientHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 
-    renderer.setSize(
-      containerRef.current.clientWidth,
-      containerRef.current.clientHeight
-    );
+    mount.appendChild(renderer.domElement);
 
-    containerRef.current.appendChild(renderer.domElement);
-
-    // -----------------------------
+    // -------------------------
     // Player
-    // -----------------------------
+    // -------------------------
 
     const playerGeometry = new THREE.ConeGeometry(
       0.6,
-      1.5,
-      3
+      1.4,
+      4
     );
 
     const playerMaterial = new THREE.MeshBasicMaterial({
@@ -72,57 +58,109 @@ function AsteroidDodge({ game, onRestart }) {
       playerMaterial
     );
 
-    player.rotation.z = -Math.PI / 2;
-    player.position.set(0, -5, 0);
+    // player.rotation.z = -Math.PI / 2;
+    player.position.y = -height / 2 + 2;
 
     scene.add(player);
 
-    // -----------------------------
+    // -------------------------
     // Asteroids
-    // -----------------------------
+    // -------------------------
 
     const asteroids = [];
 
-    // -----------------------------
-    // Input
-    // -----------------------------
+    const asteroidGeometry =
+      new THREE.IcosahedronGeometry(0.6, 0);
 
-    const keys = {
-      left: false,
-      right: false,
+    const asteroidMaterial =
+      new THREE.MeshBasicMaterial({
+        color: 0xff3344,
+      });
+
+    function spawnAsteroid() {
+      const asteroid = new THREE.Mesh(
+        asteroidGeometry,
+        asteroidMaterial
+      );
+
+      asteroid.position.x =
+        THREE.MathUtils.randFloat(
+          -width / 2 + 1,
+          width / 2 - 1
+        );
+
+      asteroid.position.y = height / 2 + 1;
+
+      asteroid.userData.speed =
+        THREE.MathUtils.randFloat(3, 6);
+
+      scene.add(asteroid);
+      asteroids.push(asteroid);
+    }
+
+    // -------------------------
+    // Weapons
+    // -------------------------
+
+    const bullets = [];
+
+    const bulletGeometry =
+      new THREE.SphereGeometry(0.12, 8, 8);
+
+    const bulletMaterial =
+      new THREE.MeshBasicMaterial({
+        color: 0xffff00,
+      });
+
+    function shoot() {
+      if (!weaponsEnabled || !running) {
+        return;
+      }
+
+      const bullet = new THREE.Mesh(
+        bulletGeometry,
+        bulletMaterial
+      );
+
+      bullet.position.copy(player.position);
+      bullet.position.y += 0.8;
+
+      bullet.userData.speed = 12;
+
+      scene.add(bullet);
+      bullets.push(bullet);
+    }
+
+    // -------------------------
+    // Controls
+    // -------------------------
+
+    const keys = {};
+
+    const handleKeyDown = (event) => {
+      const target = event.target;
+
+      // Don't intercept keyboard input from text fields.
+      if (
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement
+      ) {
+        return;
+      }
+
+      const key = event.key.toLowerCase();
+
+      keys[key] = true;
+
+      if (key === " ") {
+        event.preventDefault();
+        shoot();
+      }
     };
 
-    function handleKeyDown(event) {
-      if (
-        event.key === "ArrowLeft" ||
-        event.key.toLowerCase() === "a"
-      ) {
-        keys.left = true;
-      }
-
-      if (
-        event.key === "ArrowRight" ||
-        event.key.toLowerCase() === "d"
-      ) {
-        keys.right = true;
-      }
-    }
-
-    function handleKeyUp(event) {
-      if (
-        event.key === "ArrowLeft" ||
-        event.key.toLowerCase() === "a"
-      ) {
-        keys.left = false;
-      }
-
-      if (
-        event.key === "ArrowRight" ||
-        event.key.toLowerCase() === "d"
-      ) {
-        keys.right = false;
-      }
-    }
+    const handleKeyUp = (event) => {
+      keys[event.key.toLowerCase()] = false;
+    };
 
     window.addEventListener(
       "keydown",
@@ -134,176 +172,203 @@ function AsteroidDodge({ game, onRestart }) {
       handleKeyUp
     );
 
-    // -----------------------------
-    // Game state
-    // -----------------------------
+    // -------------------------
+    // Game loop
+    // -------------------------
 
-    let lastSpawnTime = 0;
-    let animationFrame;
-    let stopped = false;
+    let lastTime = performance.now();
+    let spawnTimer = 0;
+    let elapsed = 0;
 
-    const clock = new THREE.Clock();
+    const difficultyMultiplier =
+      game.difficulty === "easy"
+        ? 0.7
+        : game.difficulty === "hard"
+        ? 1.3
+        : 1;
 
-    // -----------------------------
-    // Spawn asteroid
-    // -----------------------------
+    let currentHealth = game.player.health;
+    let running = true;
 
-    function spawnAsteroid() {
-      const geometry =
-        new THREE.IcosahedronGeometry(
-          THREE.MathUtils.randFloat(0.45, 0.8),
-          1
+    function animate(now) {
+      if (!running) return;
+
+      requestAnimationFrame(animate);
+
+      const delta =
+        Math.min((now - lastTime) / 1000, 0.05);
+
+      lastTime = now;
+      elapsed += delta;
+
+      // -------------------------
+      // Player movement
+      // -------------------------
+
+      let direction = 0;
+
+      if (
+        keys["arrowleft"] ||
+        keys["a"]
+      ) {
+        direction -= 1;
+      }
+
+      if (
+        keys["arrowright"] ||
+        keys["d"]
+      ) {
+        direction += 1;
+      }
+
+      player.position.x +=
+        direction *
+        game.player.speed *
+        delta;
+
+      player.position.x =
+        THREE.MathUtils.clamp(
+          player.position.x,
+          -width / 2 + 1,
+          width / 2 - 1
         );
 
-      const material =
-        new THREE.MeshBasicMaterial({
-          color: 0xff4444,
-        });
+      // -------------------------
+      // Spawn asteroids
+      // -------------------------
 
-      const asteroid = new THREE.Mesh(
-        geometry,
-        material
-      );
+      const spawnInterval =
+        1 /
+        Math.max(
+          game.enemies.spawn_rate *
+            difficultyMultiplier,
+          0.2
+        );
 
-      asteroid.position.x =
-        THREE.MathUtils.randFloat(-9, 9);
+      spawnTimer += delta;
 
-      asteroid.position.y = 8;
+      if (spawnTimer >= spawnInterval) {
+        spawnTimer = 0;
+        spawnAsteroid();
+      }
 
-      asteroid.userData.speed =
-        THREE.MathUtils.randFloat(2, 4);
+      // -------------------------
+      // Move bullets
+      // -------------------------
 
-      asteroid.userData.rotationSpeed =
-        THREE.MathUtils.randFloat(-2, 2);
+      for (
+        let i = bullets.length - 1;
+        i >= 0;
+        i--
+      ) {
+        const bullet = bullets[i];
 
-      scene.add(asteroid);
+        bullet.position.y +=
+          bullet.userData.speed * delta;
 
-      asteroids.push(asteroid);
-    }
+        let bulletHit = false;
 
-    // -----------------------------
-    // Collision
-    // -----------------------------
-
-    function checkCollision(a, b) {
-      const distance =
-        a.position.distanceTo(b.position);
-
-      return distance < 1.1;
-    }
-
-    // -----------------------------
-    // Game loop
-    // -----------------------------
-
-    function animate() {
-      animationFrame =
-        requestAnimationFrame(animate);
-
-      const delta = clock.getDelta();
-
-      if (!stopped) {
-        // -----------------------------
-        // Player movement
-        // -----------------------------
-
-        if (keys.left) {
-          player.position.x -=
-            game.player.speed * delta;
-        }
-
-        if (keys.right) {
-          player.position.x +=
-            game.player.speed * delta;
-        }
-
-        player.position.x =
-          THREE.MathUtils.clamp(
-            player.position.x,
-            -9,
-            9
-          );
-
-        // -----------------------------
-        // Spawn
-        // -----------------------------
-
-        const now = performance.now();
-
-        const spawnInterval =
-          1000 /
-          Math.max(
-            game.enemies.spawn_rate,
-            1
-          );
-
-        if (
-          now - lastSpawnTime >
-          spawnInterval
-        ) {
-          spawnAsteroid();
-          lastSpawnTime = now;
-        }
-
-        // -----------------------------
-        // Asteroids
-        // -----------------------------
-
+        // Bullet / asteroid collision
         for (
-          let i = asteroids.length - 1;
-          i >= 0;
-          i--
+          let j = asteroids.length - 1;
+          j >= 0;
+          j--
         ) {
-          const asteroid =
-            asteroids[i];
+          const asteroid = asteroids[j];
 
-          asteroid.position.y -=
-            asteroid.userData.speed *
-            delta;
+          const distance =
+            bullet.position.distanceTo(
+              asteroid.position
+            );
 
-          asteroid.rotation.x +=
-            asteroid.userData.rotationSpeed *
-            delta;
+          if (distance < 0.75) {
+            scene.remove(asteroid);
+            asteroids.splice(j, 1);
 
-          asteroid.rotation.y +=
-            asteroid.userData.rotationSpeed *
-            delta;
+            scene.remove(bullet);
+            bullets.splice(i, 1);
 
-          // Collision
+            setScore(
+              (currentScore) => currentScore + 10
+            );
 
-          if (
-            checkCollision(
-              player,
-              asteroid
-            )
-          ) {
-            stopped = true;
-            setGameOver(true);
+            bulletHit = true;
             break;
           }
-
-          // Destroy asteroid
-
-          if (
-            asteroid.position.y < -9
-          ) {
-            scene.remove(asteroid);
-
-            asteroid.geometry.dispose();
-            asteroid.material.dispose();
-
-            asteroids.splice(i, 1);
-          }
         }
 
-        // -----------------------------
-        // Score
-        // -----------------------------
+        if (bulletHit) {
+          continue;
+        }
 
-        setScore((currentScore) => {
-          return currentScore + delta * 10;
-        });
+        // Remove bullets outside arena
+        if (
+          bullet.position.y >
+          height / 2 + 2
+        ) {
+          scene.remove(bullet);
+          bullets.splice(i, 1);
+        }
       }
+
+      // -------------------------
+      // Move asteroids
+      // -------------------------
+
+      for (
+        let i = asteroids.length - 1;
+        i >= 0;
+        i--
+      ) {
+        const asteroid = asteroids[i];
+
+        asteroid.position.y -=
+          asteroid.userData.speed * delta;
+
+        asteroid.rotation.x +=
+          delta * 2;
+
+        asteroid.rotation.y +=
+          delta * 1.5;
+
+        // Player collision
+        const distance =
+          player.position.distanceTo(
+            asteroid.position
+          );
+
+        if (distance < 1.1) {
+          scene.remove(asteroid);
+          asteroids.splice(i, 1);
+
+          currentHealth -= 1;
+          setHealth(currentHealth);
+
+          if (currentHealth <= 0) {
+            running = false;
+            setGameOver(true);
+          }
+
+          continue;
+        }
+
+        // Remove off-screen asteroid
+        if (
+          asteroid.position.y <
+          -height / 2 - 2
+        ) {
+          scene.remove(asteroid);
+          asteroids.splice(i, 1);
+        }
+      }
+
+      // Survival score
+      setScore((currentScore) =>
+        Math.max(
+          currentScore,
+          Math.floor(elapsed)
+        )
+      );
 
       renderer.render(
         scene,
@@ -311,51 +376,26 @@ function AsteroidDodge({ game, onRestart }) {
       );
     }
 
-    animate();
+    requestAnimationFrame(animate);
 
-    // -----------------------------
+    // -------------------------
     // Resize
-    // -----------------------------
+    // -------------------------
 
-    function handleResize() {
-      if (!containerRef.current) {
-        return;
-      }
-
-      const width =
-        containerRef.current.clientWidth;
-
-      const height =
-        containerRef.current.clientHeight;
-
-      const aspect = width / height;
-
-      camera.left = -10 * aspect;
-      camera.right = 10 * aspect;
-      camera.top = 10;
-      camera.bottom = -10;
-
-      camera.updateProjectionMatrix();
-
+    const handleResize = () => {
       renderer.setSize(
-        width,
-        height
+        mount.clientWidth,
+        mount.clientHeight
       );
-    }
+    };
 
     window.addEventListener(
       "resize",
       handleResize
     );
 
-    // -----------------------------
-    // Cleanup
-    // -----------------------------
-
     return () => {
-      cancelAnimationFrame(
-        animationFrame
-      );
+      running = false;
 
       window.removeEventListener(
         "keydown",
@@ -375,12 +415,11 @@ function AsteroidDodge({ game, onRestart }) {
       renderer.dispose();
 
       if (
-        containerRef.current &&
-        containerRef.current.contains(
+        mount.contains(
           renderer.domElement
         )
       ) {
-        containerRef.current.removeChild(
+        mount.removeChild(
           renderer.domElement
         );
       }
@@ -390,64 +429,83 @@ function AsteroidDodge({ game, onRestart }) {
   return (
     <div
       style={{
-        position: "relative",
         width: "100%",
-        marginTop: "20px",
+        maxWidth: "900px",
+        margin: "20px auto",
       }}
     >
       <div
-        ref={containerRef}
         style={{
-          width: "100%",
-          height: "600px",
+          display: "flex",
+          justifyContent: "space-between",
+          marginBottom: "10px",
+          fontFamily: "monospace",
         }}
-      />
+      >
+        <span>
+          SCORE: {score}
+        </span>
 
-      {/* Score */}
+        <span>
+          HEALTH: {"❤️".repeat(
+            Math.max(health, 0)
+          )}
+        </span>
+      </div>
 
       <div
         style={{
-          position: "absolute",
-          top: "20px",
-          left: "20px",
-          color: "white",
-          fontSize: "24px",
+          marginBottom: "10px",
           fontFamily: "monospace",
-          pointerEvents: "none",
+          color: "#aaa",
         }}
       >
-        Score: {Math.floor(score)}
+        {game.objective}
       </div>
 
-      {/* Game Over */}
+      {weaponsEnabled && (
+        <div
+          style={{
+            marginBottom: "10px",
+            fontFamily: "monospace",
+            color: "#ffff00",
+          }}
+        >
+          WEAPONS ENABLED — Press SPACE to fire
+        </div>
+      )}
+
+      <div
+        ref={mountRef}
+        style={{
+          width: "100%",
+          height: "500px",
+          border: "1px solid #222",
+          borderRadius: "12px",
+          overflow: "hidden",
+        }}
+      />
 
       {gameOver && (
         <div
           style={{
-            position: "absolute",
-            inset: 0,
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "center",
-            justifyContent: "center",
-            background: "rgba(0, 0, 0, 0.65)",
-            color: "white",
+            textAlign: "center",
+            marginTop: "20px",
           }}
         >
-          <h1>GAME OVER</h1>
+          <h2>GAME OVER</h2>
 
           <p>
-            Score: {Math.floor(score)}
+            Final Score: {score}
           </p>
 
           <button
             onClick={onRestart}
             style={{
-                padding: "10px 20px",
-                fontSize: "18px",
-                cursor: "pointer",
+              padding: "10px 20px",
+              cursor: "pointer",
             }}
-            >
+          >
             Play Again
           </button>
         </div>
@@ -455,5 +513,3 @@ function AsteroidDodge({ game, onRestart }) {
     </div>
   );
 }
-
-export default AsteroidDodge;
